@@ -1611,6 +1611,11 @@ function openSettings() {
 // from the browser's CORS restrictions (which a plain fetch()/XHR is not),
 // which is what makes this work cross-origin from a file:// page at all.
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzWWoK76xMQCpLJ5YY2ZijJtwfVRSjgXI3nSYlR-VQcxu_ukBkMivJCBNyFt1I4tbdk/exec';
+// The backend deployment is "Anyone" access (not gated by Google login) —
+// Safari blocks the login cookies this iframe/form would need cross-site
+// anyway, which is what broke it there. This key is what actually protects
+// the data instead; it must match SECRET_KEY in the Apps Script backend.
+const APPS_SCRIPT_SECRET = '3xwzoO5-3HyPpKJ_ecLqLpesDpg5kmyG';
 
 let _cloudLoaded = false;
 let _cloudSaving = false;
@@ -1692,7 +1697,7 @@ function iframeLoad(onData, onError) {
     cleanup();
     onError(new Error('timeout'));
   }, 15000);
-  iframe.src = APPS_SCRIPT_URL + '?pm=1&_=' + Date.now();
+  iframe.src = APPS_SCRIPT_URL + '?pm=1&key=' + encodeURIComponent(APPS_SCRIPT_SECRET) + '&_=' + Date.now();
   document.body.appendChild(iframe);
 }
 
@@ -1721,6 +1726,11 @@ function formPostSave(jsonString, onDone) {
   input.name = 'data';
   input.value = jsonString;
   form.appendChild(input);
+  const keyInput = document.createElement('input');
+  keyInput.type = 'hidden';
+  keyInput.name = 'key';
+  keyInput.value = APPS_SCRIPT_SECRET;
+  form.appendChild(keyInput);
   document.body.appendChild(form);
   form.submit();
   document.body.removeChild(form);
