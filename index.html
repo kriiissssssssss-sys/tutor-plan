@@ -1730,6 +1730,11 @@ function loadState() {
   setSyncStatus('loading');
   iframeLoad(
     (json) => {
+      // If something else (e.g. an import while this request was still in
+      // flight) already marked the cloud as "loaded" and started saving,
+      // this response is stale — applying it now would clobber that newer
+      // local state with whatever was in Drive before. Just drop it.
+      if (_cloudLoaded) return;
       let parsed = {};
       try { parsed = JSON.parse(json || '{}'); } catch(e) { parsed = {}; }
       applyCloudState(parsed);
@@ -1875,10 +1880,28 @@ function importData(event) {
     state.tutorPayments = data.tutorPayments || {};
     state.profile = data.profile || { name:'', email:'', phone:'', avatar:'' };
     state.paymentLog = data.paymentLog || {};
+    // An explicit import always means "overwrite the cloud with this file" —
+    // don't let saveState() silently no-op just because the initial cloud
+    // load hasn't landed yet (e.g. it's still loading, or failed earlier).
+    _cloudLoaded = true;
     saveState();
     renderAll();
     event.target.value = '';
-    alert('✅ Дані імпортовано!');
+    // saveState() debounces (600ms) then round-trips to Drive — wait for that
+    // to actually land before claiming success, instead of alerting blindly.
+    const deadline = Date.now() + 8000;
+    (function waitForSave() {
+      const status = document.getElementById('syncStatus').textContent;
+      if (status.includes('Збережено')) {
+        alert('✅ Дані імпортовано і збережено в Google Drive!');
+      } else if (status.includes('з’єднання')) {
+        alert('⚠️ Дані імпортовано в застосунок, АЛЕ не вдалося зберегти в Google Drive (немає з’єднання). Не закривай і не онови цю вкладку — спробуй знову відкрити ⚙️ Налаштування і натиснути "Імпортувати" ще раз, коли з’єднання відновиться.');
+      } else if (Date.now() < deadline) {
+        setTimeout(waitForSave, 300);
+      } else {
+        alert('⚠️ Дані імпортовано в застосунок, але підтвердження збереження в Google Drive не прийшло вчасно. Не закривай цю вкладку — перевір стан угорі екрана (біля "Tutor Plan").');
+      }
+    })();
   };
   reader.readAsText(file);
 }
