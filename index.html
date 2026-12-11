@@ -2190,7 +2190,7 @@ function renderSchedule() {
   // Renders one group's header + member rows, restricted to students matching
   // `ownerFilter` (my own vs. a tutor's) — returns '' (header included) if nobody
   // in this group matches, so the two ownership sections never show empty groups.
-  function renderGroupSection(group, ownerFilter) {
+  function renderGroupSection(group, ownerFilter, sectionIsMine) {
     let html = '';
     const students = state.students.filter(s => s.group === group && ownerFilter(s));
     const currentMonthKey = monthKey(y, m);
@@ -2244,14 +2244,36 @@ function renderSchedule() {
       html += `<tr class="group-header"><td class="name-frozen" style="font-family:'Unbounded',sans-serif;font-size:10px;font-weight:700;color:var(--accent);padding:6px 12px"><span style="color:${badgeColor};margin-right:6px">${badge}</span>${escapeHtml(group)}</td><td colspan="${days+7}"></td></tr>`;
     }
     visibleStudents.forEach(st => {
-      const { count } = getStudentLessons(st, y, m);
-      const { charged, balance, paidThisMonth, carryIn } = getStudentBalance(st.id, y, m);
+      const { balance, paidThisMonth, carryIn } = getStudentBalance(st.id, y, m);
       const paid = paidThisMonth;
       const debt = -balance;
-      const tutorName = st.tutorId ? (getTutorById(st.tutorId)?.name || '?') : 'Я';
+      // Scope the lesson count/charge to THIS section's slice of the month —
+      // a mid-month tutor handoff splits one student's lessons across both
+      // the "mine" and "tutor's" rows instead of double-counting the whole month.
+      let count, charged, tutorName;
+      if (sectionIsMine) {
+        ({ count, charged } = getStudentLessonsForTutor(st, null, y, m));
+        tutorName = 'Я';
+      } else {
+        const total = getStudentLessons(st, y, m);
+        const mine = getStudentLessonsForTutor(st, null, y, m);
+        count = total.count - mine.count;
+        charged = total.charged - mine.charged;
+        tutorName = '?';
+        const days0 = getDaysInMonth(y, m);
+        for (let d0 = 1; d0 <= days0; d0++) {
+          const tId0 = getTutorForDate(st, dateKey(y, m, d0)).tutorId;
+          if (tId0) { tutorName = getTutorById(tId0)?.name || '?'; break; }
+        }
+      }
       const isArchived = !!st.archivedDate;
-      const archivedClass = isArchived ? ' student-archived' : '';
-      const archivedBadge = isArchived ? '<span class="archived-badge" title="Співпраця припинена">🚫</span>' : '';
+      // Mine on some day this month, but someone else's by month's end —
+      // a handoff happened: show it the same way an ended collaboration does.
+      const endsThisMonth = sectionIsMine && !isArchived &&
+        !!getTutorForDate(st, dateKey(y, m, getDaysInMonth(y, m))).tutorId;
+      const showEnded = isArchived || endsThisMonth;
+      const archivedClass = showEnded ? ' student-archived' : '';
+      const archivedBadge = showEnded ? '<span class="archived-badge" title="Співпраця припинена">🚫</span>' : '';
       html += `<tr data-sid="${st.id}" onclick="highlightRow('${st.id}')" style="cursor:pointer" class="${archivedClass}"><td class="student-name-cell name-frozen" title="${escapeHtml(st.name)}${st.note?' — '+escapeHtml(st.note):''}">${escapeHtml(st.name)}${archivedBadge}</td>
         <td style="font-size:11px;color:var(--accent2);white-space:nowrap">${escapeHtml(tutorName)}</td>
         <td><span class="group-badge">${escapeHtml(group)}</span></td>
@@ -2294,6 +2316,20 @@ function renderSchedule() {
         if (pauseInfo) {
           const edgeClass = (pauseInfo.isFirst ? ' paused-start' : '') + (pauseInfo.isLast ? ' paused-end' : '');
           html += `<td class="day-cell paused${edgeClass}" data-day="${d}" title="Співпрацю було призупинено">
+            <div class="day-cell-inner">
+              <button class="day-btn status-none no-lesson" style="pointer-events:none">·</button>
+            </div>
+          </td>`;
+          continue;
+        }
+
+        // Tutor handoff mid-month: this day belongs to the OTHER side (me vs.
+        // tutor) of the split, not this row — render it as a plain, ordinary
+        // "no lesson" cell (not the grey archived/paused look) so the row
+        // reads as one consistent color, same as any other day with nothing on it.
+        const dayIsMine = !getTutorForDate(st, key).tutorId;
+        if (dayIsMine !== sectionIsMine) {
+          html += `<td class="day-cell${isToday?' today':''}" data-day="${d}">
             <div class="day-cell-inner">
               <button class="day-btn status-none no-lesson" style="pointer-events:none">·</button>
             </div>
@@ -2357,11 +2393,13 @@ function renderSchedule() {
   }
 
   let bodyHtml = '';
-  groups.forEach(group => { bodyHtml += renderGroupSection(group, s => !s.tutorId); });
+  groups.forEach(group => { bodyHtml += renderGroupSection(group, s => monthBelongsToOwner(s, y, m, true), true); });
 
   // Tutors' students get their own section at the bottom, so "my" schedule up top
   // isn't mixed with lessons someone else is actually responsible for teaching.
-  const tutorSectionHtml = groups.map(group => renderGroupSection(group, s => !!s.tutorId)).join('');
+  // A student handed off mid-month belongs to BOTH sections for that month —
+  // monthBelongsToOwner checks per-day, not just the current tutorId.
+  const tutorSectionHtml = groups.map(group => renderGroupSection(group, s => monthBelongsToOwner(s, y, m, false), false)).join('');
   if (tutorSectionHtml) {
     bodyHtml += `<tr class="group-header"><td class="name-frozen" style="font-family:'Unbounded',sans-serif;font-size:10px;font-weight:700;color:var(--purple);padding:10px 12px;border-top:2px solid var(--border)">👨‍🏫 Учні репетиторів</td><td colspan="${days+7}" style="border-top:2px solid var(--border)"></td></tr>` + tutorSectionHtml;
   }
@@ -2378,14 +2416,27 @@ function renderSchedule() {
 }
 
 // =================== STUDENTS VIEW ===================
-function renderStudentCard(st, y, m) {
-  const { count } = getStudentLessons(st, y, m);
-  const { charged, balance, paidThisMonth } = getStudentBalance(st.id, y, m);
+function renderStudentCard(st, y, m, sectionIsMine) {
+  // Scope the lesson count/charge to THIS section's slice of the month — see
+  // the matching logic in the schedule table's renderGroupSection for why.
+  let count, charged;
+  if (sectionIsMine) {
+    ({ count, charged } = getStudentLessonsForTutor(st, null, y, m));
+  } else {
+    const total = getStudentLessons(st, y, m);
+    const mine = getStudentLessonsForTutor(st, null, y, m);
+    count = total.count - mine.count;
+    charged = total.charged - mine.charged;
+  }
+  const { balance, paidThisMonth } = getStudentBalance(st.id, y, m);
   const paid = paidThisMonth;
   const debt = -balance;
-  return `<div class="student-card">
+  const endsThisMonth = sectionIsMine &&
+    !!getTutorForDate(st, dateKey(y, m, getDaysInMonth(y, m))).tutorId;
+  const endedBadge = endsThisMonth ? '<span class="archived-badge" title="Співпраця припинена">🚫</span>' : '';
+  return `<div class="student-card"${endsThisMonth ? ' style="opacity:.6"' : ''}>
       <div class="student-card-header">
-        <div><div class="student-card-name">${escapeHtml(st.name)}</div></div>
+        <div><div class="student-card-name">${escapeHtml(st.name)}${endedBadge}</div></div>
         <div class="student-card-actions">
           <button class="btn btn-sm btn-outline" onclick="openEditStudent('${st.id}')">✏️</button>
           <button class="btn btn-sm btn-danger btn-outline" onclick="deleteStudent('${st.id}')">🗑</button>
@@ -2434,7 +2485,7 @@ function renderStudents() {
 
   // Renders one group's header + cards, restricted to students matching `ownerFilter`
   // (my own vs. a tutor's) — returns '' if nobody in this group matches.
-  function renderGroupSection(groupName, ownerFilter) {
+  function renderGroupSection(groupName, ownerFilter, sectionIsMine) {
     const members = activeStudents.filter(s => s.group === groupName && ownerFilter(s));
     if (!members.length) return '';
     let html = '';
@@ -2459,15 +2510,16 @@ function renderStudents() {
         </div>
       </div>`;
     }
-    members.forEach(st => { html += renderStudentCard(st, y, m); });
+    members.forEach(st => { html += renderStudentCard(st, y, m, sectionIsMine); });
     return html;
   }
 
   let html = '';
-  groupNames.forEach(groupName => { html += renderGroupSection(groupName, s => !s.tutorId); });
+  groupNames.forEach(groupName => { html += renderGroupSection(groupName, s => monthBelongsToOwner(s, y, m, true), true); });
 
   // Tutors' students get their own section at the bottom, separate from mine.
-  const tutorHtml = groupNames.map(groupName => renderGroupSection(groupName, s => !!s.tutorId)).join('');
+  // A mid-month handoff puts the student in both sections for that month.
+  const tutorHtml = groupNames.map(groupName => renderGroupSection(groupName, s => monthBelongsToOwner(s, y, m, false), false)).join('');
   if (tutorHtml) {
     html += `<div class="group-section-header" style="border-top:2px solid var(--border);margin-top:20px;padding-top:16px;background:transparent;border-left:none;border-right:none;border-bottom:none">
       <div><span style="color:var(--purple);font-family:'Unbounded',sans-serif;font-size:12px;font-weight:700">👨‍🏫 Учні репетиторів</span></div>
@@ -4724,6 +4776,17 @@ function getTutorStudentBalance(tutorId, sid, y, m) {
   return { balance: carryIn }; // negative = still owed
 }
 
+function monthBelongsToOwner(student, y, m, wantMine) {
+  // Does any day in y/m belong to "me" (wantMine=true) or to some tutor
+  // (wantMine=false)? Lets a mid-month tutor handoff show the student in
+  // BOTH the "my students" and "tutor's students" sections for that month.
+  const days = getDaysInMonth(y, m);
+  for (let d = 1; d <= days; d++) {
+    const isMine = !getTutorForDate(student, dateKey(y, m, d)).tutorId;
+    if (isMine === wantMine) return true;
+  }
+  return false;
+}
 function getTutorForDate(student, dateKey) {
   // Returns { tutorId, tutorRate } that applied on a given date
   const hist = student.tutorHistory;
