@@ -2264,12 +2264,15 @@ function renderSchedule() {
       const { count, charged } = getStudentLessonsForTutor(st, rowOwnerId, y, m);
       const { balance, paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
       const paid = paidThisMonth;
-      const debt = -balance;
       const isArchived = !!st.archivedDate;
       // Mine on some day this month, but someone else's by month's end —
       // a handoff happened: show it the same way an ended collaboration does.
       const endsThisMonth = sectionIsMine && !isArchived &&
         !!getTutorForDate(st, dateKey(y, m, getDaysInMonth(y, m))).tutorId;
+      // Closing out my side of a handoff: any leftover credit already moved
+      // to the new tutor's balance (see getInheritedCredit), so I'm only
+      // ever left with a debt or a clean checkmark — never a "overpaid" here.
+      const debt = endsThisMonth ? Math.max(0, -balance) : -balance;
       const showEnded = isArchived || endsThisMonth;
       const archivedClass = showEnded ? ' student-archived' : '';
       const archivedBadge = showEnded ? '<span class="archived-badge" title="Співпраця припинена">🚫</span>' : '';
@@ -2430,9 +2433,12 @@ function renderStudentCard(st, y, m, sectionIsMine) {
   const { count, charged } = getStudentLessonsForTutor(st, rowOwnerId, y, m);
   const { balance, paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
   const paid = paidThisMonth;
-  const debt = -balance;
   const endsThisMonth = sectionIsMine &&
     !!getTutorForDate(st, dateKey(y, m, getDaysInMonth(y, m))).tutorId;
+  // Closing out my side of a handoff: any leftover credit already moved to
+  // the new tutor's balance (see getInheritedCredit) — only a debt or a
+  // clean checkmark shows here, never "overpaid".
+  const debt = endsThisMonth ? Math.max(0, -balance) : -balance;
   const endedBadge = endsThisMonth ? '<span class="archived-badge" title="Співпраця припинена">🚫</span>' : '';
   return `<div class="student-card"${endsThisMonth ? ' style="opacity:.6"' : ''}>
       <div class="student-card-header">
@@ -4841,7 +4847,11 @@ function getOwnerBalance(sid, ownerId, y, m) {
     return { paid, discount };
   }
 
-  let carryIn = 0;
+  // A leftover CREDIT (overpaid balance) from whoever held this student right
+  // before this owner's run carries forward — that money is already banked
+  // for lessons the student hasn't had yet, so it follows them. A leftover
+  // DEBT does not — it stays owed to whoever actually taught those lessons.
+  let carryIn = getInheritedCredit(st, ownerId, y, m);
   let cy = fy, cm = fm0 - 1;
   while (cy < y || (cy === y && cm < m)) {
     const charged = getStudentLessonsForTutor(st, ownerId, cy, cm).charged;
@@ -4853,6 +4863,27 @@ function getOwnerBalance(sid, ownerId, y, m) {
   const { paid: paidThisMonth, discount: discountThisMonth } = ownedAmountForMonth(y, m);
   const balance = carryIn + paidThisMonth + discountThisMonth - charged;
   return { carryIn, paidThisMonth, charged, balance, discountThisMonth };
+}
+
+function getInheritedCredit(student, ownerId, y, m) {
+  // Only the single most recent transition INTO ownerId's current run is
+  // considered — enough for the realistic case of one handoff per student;
+  // doesn't try to handle an owner who held the student, lost them, and
+  // later got them back.
+  const hist = student.tutorHistory;
+  if (!hist || !hist.length) return 0;
+  const monthEnd = dateKey(y, m, getDaysInMonth(y, m));
+  let entry = null;
+  for (let i = hist.length - 1; i >= 0; i--) {
+    if (hist[i].fromDate <= monthEnd) { entry = hist[i]; break; }
+  }
+  if (!entry) return 0; // this month predates any transition
+  const activeOwner = getTutorForDate(student, monthEnd).tutorId || null;
+  if (activeOwner !== (ownerId || null)) return 0; // this month isn't ownerId's segment
+  const prevOwner = entry.tutorId || null;
+  const [by, bm1] = entry.fromDate.split('-').map(Number);
+  const prevBalance = getOwnerBalance(student.id, prevOwner, by, bm1 - 1).balance;
+  return Math.max(0, prevBalance);
 }
 
 function getTutorForDate(student, dateKey) {
