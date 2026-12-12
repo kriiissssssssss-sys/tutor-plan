@@ -2244,28 +2244,27 @@ function renderSchedule() {
       html += `<tr class="group-header"><td class="name-frozen" style="font-family:'Unbounded',sans-serif;font-size:10px;font-weight:700;color:var(--accent);padding:6px 12px"><span style="color:${badgeColor};margin-right:6px">${badge}</span>${escapeHtml(group)}</td><td colspan="${days+7}"></td></tr>`;
     }
     visibleStudents.forEach(st => {
-      const { balance, paidThisMonth, carryIn } = getStudentBalance(st.id, y, m);
-      const paid = paidThisMonth;
-      const debt = -balance;
-      // Scope the lesson count/charge to THIS section's slice of the month —
-      // a mid-month tutor handoff splits one student's lessons across both
-      // the "mine" and "tutor's" rows instead of double-counting the whole month.
-      let count, charged, tutorName;
+      // Which owner this row speaks for — null (me) or a specific tutor id.
+      // Lessons, charges AND the paid/debt balance are all scoped to this
+      // owner, so a mid-month handoff splits everything consistently instead
+      // of double-counting the whole month or carrying debt across owners.
+      let rowOwnerId, tutorName;
       if (sectionIsMine) {
-        ({ count, charged } = getStudentLessonsForTutor(st, null, y, m));
+        rowOwnerId = null;
         tutorName = 'Я';
       } else {
-        const total = getStudentLessons(st, y, m);
-        const mine = getStudentLessonsForTutor(st, null, y, m);
-        count = total.count - mine.count;
-        charged = total.charged - mine.charged;
+        rowOwnerId = null;
         tutorName = '?';
         const days0 = getDaysInMonth(y, m);
         for (let d0 = 1; d0 <= days0; d0++) {
           const tId0 = getTutorForDate(st, dateKey(y, m, d0)).tutorId;
-          if (tId0) { tutorName = getTutorById(tId0)?.name || '?'; break; }
+          if (tId0) { rowOwnerId = tId0; tutorName = getTutorById(tId0)?.name || '?'; break; }
         }
       }
+      const { count, charged } = getStudentLessonsForTutor(st, rowOwnerId, y, m);
+      const { balance, paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
+      const paid = paidThisMonth;
+      const debt = -balance;
       const isArchived = !!st.archivedDate;
       // Mine on some day this month, but someone else's by month's end —
       // a handoff happened: show it the same way an ended collaboration does.
@@ -2384,7 +2383,7 @@ function renderSchedule() {
       html += `<td style="text-align:center;font-weight:600;color:var(--text2)">${count}</td>
         <td class="charged-cell">${charged.toLocaleString()} ₴</td>
         <td><div class="payment-row"><span style="font-size:12px;color:var(--green)">${paid.toLocaleString()} ₴</span>
-          <button class="pay-btn" onclick="openPayModal('${st.id}')">+</button></div></td>
+          <button class="pay-btn" onclick="openPayModal('${st.id}', ${JSON.stringify(rowOwnerId)})">+</button></div></td>
         <td class="debt-cell ${debt>0?'negative':debt<0?'positive':'zero'}">${
           debt>0?'-'+debt.toLocaleString()+' ₴':debt<0?'+'+Math.abs(debt).toLocaleString()+' ₴':'✓'
         }</td></tr>`;
@@ -2417,18 +2416,19 @@ function renderSchedule() {
 
 // =================== STUDENTS VIEW ===================
 function renderStudentCard(st, y, m, sectionIsMine) {
-  // Scope the lesson count/charge to THIS section's slice of the month — see
-  // the matching logic in the schedule table's renderGroupSection for why.
-  let count, charged;
-  if (sectionIsMine) {
-    ({ count, charged } = getStudentLessonsForTutor(st, null, y, m));
-  } else {
-    const total = getStudentLessons(st, y, m);
-    const mine = getStudentLessonsForTutor(st, null, y, m);
-    count = total.count - mine.count;
-    charged = total.charged - mine.charged;
+  // Which owner this card speaks for — null (me) or a specific tutor id.
+  // Lessons, charges AND the paid/debt balance are all scoped to this owner
+  // — see the matching logic in the schedule table's renderGroupSection.
+  let rowOwnerId = null;
+  if (!sectionIsMine) {
+    const days0 = getDaysInMonth(y, m);
+    for (let d0 = 1; d0 <= days0; d0++) {
+      const tId0 = getTutorForDate(st, dateKey(y, m, d0)).tutorId;
+      if (tId0) { rowOwnerId = tId0; break; }
+    }
   }
-  const { balance, paidThisMonth } = getStudentBalance(st.id, y, m);
+  const { count, charged } = getStudentLessonsForTutor(st, rowOwnerId, y, m);
+  const { balance, paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
   const paid = paidThisMonth;
   const debt = -balance;
   const endsThisMonth = sectionIsMine &&
@@ -2458,7 +2458,7 @@ function renderStudentCard(st, y, m, sectionIsMine) {
           <div style="font-size:14px;font-weight:700;color:${debt>0?'var(--red)':debt<0?'var(--green)':'var(--text2)'}">${
             debt>0?'Борг: '+debt.toLocaleString()+' ₴':debt<0?'Переплата: '+Math.abs(debt).toLocaleString()+' ₴':'✓ Сплачено'
           }</div>
-          <button class="pay-btn" style="margin-top:4px;width:100%;text-align:center" onclick="openPayModal('${st.id}')">+ Внести оплату</button>
+          <button class="pay-btn" style="margin-top:4px;width:100%;text-align:center" onclick="openPayModal('${st.id}', ${JSON.stringify(rowOwnerId)})">+ Внести оплату</button>
         </div>
       </div>
       <button onclick="toggleStudentPayHistory('${st.id}')" style="background:none;border:none;cursor:pointer;color:var(--text2);font-size:11px;padding:4px 0 0;width:100%;text-align:left;margin-top:8px">
@@ -3900,13 +3900,20 @@ function togglePayHistory() {
   }
   wrap.style.display = isVisible ? 'none' : 'block';
 }
-function openPayModal(id) {
+function openPayModal(id, ownerId) {
   const st = state.students.find(s => s.id === id);
   if (!st) return;
   state.payingId = id;
+  // Which owner (null=me, or a tutor id) this payment settles — set only
+  // when opened from an owner-scoped row, so a handoff-split student's
+  // payment is tagged to the side the user actually clicked, not guessed
+  // later from the date it happens to be entered on.
+  state.payingOwnerId = arguments.length >= 2 ? ownerId : undefined;
   currentPayType = 'add';
   setPayType('add');
-  const { charged, balance, paidThisMonth, carryIn, discountThisMonth } = getStudentBalance(id, state.year, state.month);
+  const { charged, balance, paidThisMonth, carryIn, discountThisMonth } = state.payingOwnerId !== undefined
+    ? getOwnerBalance(id, state.payingOwnerId, state.year, state.month)
+    : getStudentBalance(id, state.year, state.month);
   const debt = -balance;
   const carryNote = carryIn !== 0 ? `<br><span style="font-size:11px;color:${carryIn>0?'var(--blue)':'var(--orange)'}">Перенос з попер. місяців: <b>${carryIn>0?'+':''}${carryIn.toLocaleString()} ₴</b></span>` : '';
   const discountNote = discountThisMonth ? `<br><span style="font-size:11px;color:var(--accent2)">Знижка цього місяця: <b>${discountThisMonth.toLocaleString()} ₴</b></span>` : '';
@@ -3919,7 +3926,7 @@ function openPayModal(id) {
   document.getElementById('pay-history-wrap').style.display = 'none';
   document.getElementById('payModal').classList.add('open');
 }
-function closePayModal() { document.getElementById('payModal').classList.remove('open'); state.payingId = null; }
+function closePayModal() { document.getElementById('payModal').classList.remove('open'); state.payingId = null; state.payingOwnerId = undefined; }
 function confirmPayment() {
   const amount = parseInt(document.getElementById('pay-amount').value) || 0;
   if (!amount) { alert('Введіть суму'); return; }
@@ -3929,13 +3936,17 @@ function confirmPayment() {
   const today = new Date();
   const logDate = dateKey(today.getFullYear(), today.getMonth(), today.getDate());
   state.paymentLog[sid] = state.paymentLog[sid] || [];
+  // Tag the entry with the owner the modal was opened for (if any), so a
+  // handoff-split student's payment is credited to that exact side even if
+  // it's entered well after the switch — not guessed later from its date.
+  const ownerTag = state.payingOwnerId !== undefined ? { owner: state.payingOwnerId } : {};
 
   if (currentPayType === 'discount') {
     // Forgives part of the debt without claiming any cash was received —
     // tracked separately from state.payments so "Отримано" stats stay accurate.
     state.discounts[sid] = state.discounts[sid] || {};
     state.discounts[sid][mk] = (state.discounts[sid][mk] || 0) + amount;
-    state.paymentLog[sid].push({ date: logDate, amount, note: note || 'Знижка', month: mk, type: 'discount' });
+    state.paymentLog[sid].push({ date: logDate, amount, note: note || 'Знижка', month: mk, type: 'discount', ...ownerTag });
   } else {
     const finalAmount = currentPayType === 'sub' ? -amount : amount;
     state.payments[sid] = state.payments[sid] || {};
@@ -3944,7 +3955,8 @@ function confirmPayment() {
       date: logDate,
       amount: finalAmount,
       note: note || (finalAmount > 0 ? 'Поповнення' : 'Відрахування'),
-      month: mk
+      month: mk,
+      ...ownerTag
     });
   }
 
@@ -4787,6 +4799,62 @@ function monthBelongsToOwner(student, y, m, wantMine) {
   }
   return false;
 }
+function getOwnerBalance(sid, ownerId, y, m) {
+  // Same running balance as getStudentBalance, but scoped to one owner
+  // (null = me, or a tutor id) — a handoff resets the new owner's side to a
+  // fresh 0 instead of carrying the old owner's unpaid debt across.
+  const st = state.students.find(s => s.id === sid);
+  if (!st) return { carryIn: 0, paidThisMonth: 0, charged: 0, balance: 0, discountThisMonth: 0 };
+  const allPayments = state.payments[sid] || {};
+  const allDiscounts = state.discounts[sid] || {};
+  const log = state.paymentLog[sid] || [];
+  const lessonKeys = Object.keys(state.lessons[sid] || {});
+  const monthKeys = [...lessonKeys.map(k => k.slice(0,7)), ...Object.keys(allPayments), ...Object.keys(allDiscounts)].filter(Boolean);
+  if (!monthKeys.length) {
+    const charged = getStudentLessonsForTutor(st, ownerId, y, m).charged;
+    return { carryIn: 0, paidThisMonth: 0, charged, balance: -charged, discountThisMonth: 0 };
+  }
+  monthKeys.sort();
+  const [fy, fm0] = monthKeys[0].split('-').map(Number);
+
+  // Money/discounts this owner can claim for one month. Each logged entry
+  // carries an explicit owner tag when it was entered through an
+  // owner-scoped modal (confirmPayment) — trust that first; otherwise fall
+  // back to the owner that applied on the entry's own date. A month with no
+  // log entries at all (data imported from outside confirmPayment, so the
+  // monthly total has nothing to split by) falls back to the month's bulk
+  // owner for its whole aggregate, same as before this split existed.
+  function ownedAmountForMonth(cy, cm) {
+    const mk = monthKey(cy, cm);
+    const entries = log.filter(e => e.month === mk);
+    if (!entries.length) {
+      const owner = getTutorForDate(st, dateKey(cy, cm, 1)).tutorId || null;
+      if (owner !== (ownerId || null)) return { paid: 0, discount: 0 };
+      return { paid: allPayments[mk] || 0, discount: allDiscounts[mk] || 0 };
+    }
+    let paid = 0, discount = 0;
+    entries.forEach(e => {
+      const entryOwner = ('owner' in e) ? (e.owner || null) : (getTutorForDate(st, e.date).tutorId || null);
+      if (entryOwner !== (ownerId || null)) return;
+      if (e.type === 'discount') discount += e.amount; else paid += e.amount;
+    });
+    return { paid, discount };
+  }
+
+  let carryIn = 0;
+  let cy = fy, cm = fm0 - 1;
+  while (cy < y || (cy === y && cm < m)) {
+    const charged = getStudentLessonsForTutor(st, ownerId, cy, cm).charged;
+    const { paid, discount } = ownedAmountForMonth(cy, cm);
+    carryIn += paid + discount - charged;
+    cm++; if (cm > 11) { cm = 0; cy++; }
+  }
+  const charged = getStudentLessonsForTutor(st, ownerId, y, m).charged;
+  const { paid: paidThisMonth, discount: discountThisMonth } = ownedAmountForMonth(y, m);
+  const balance = carryIn + paidThisMonth + discountThisMonth - charged;
+  return { carryIn, paidThisMonth, charged, balance, discountThisMonth };
+}
+
 function getTutorForDate(student, dateKey) {
   // Returns { tutorId, tutorRate } that applied on a given date
   const hist = student.tutorHistory;
