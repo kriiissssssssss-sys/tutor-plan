@@ -4805,7 +4805,7 @@ function monthBelongsToOwner(student, y, m, wantMine) {
   }
   return false;
 }
-function getOwnerBalance(sid, ownerId, y, m) {
+function getOwnerBalance(sid, ownerId, y, m, _depth) {
   // Same running balance as getStudentBalance, but scoped to one owner
   // (null = me, or a tutor id) — a handoff resets the new owner's side to a
   // fresh 0 instead of carrying the old owner's unpaid debt across.
@@ -4851,7 +4851,7 @@ function getOwnerBalance(sid, ownerId, y, m) {
   // before this owner's run carries forward — that money is already banked
   // for lessons the student hasn't had yet, so it follows them. A leftover
   // DEBT does not — it stays owed to whoever actually taught those lessons.
-  let carryIn = getInheritedCredit(st, ownerId, y, m);
+  let carryIn = getInheritedCredit(st, ownerId, y, m, _depth);
   let cy = fy, cm = fm0 - 1;
   while (cy < y || (cy === y && cm < m)) {
     const charged = getStudentLessonsForTutor(st, ownerId, cy, cm).charged;
@@ -4865,11 +4865,13 @@ function getOwnerBalance(sid, ownerId, y, m) {
   return { carryIn, paidThisMonth, charged, balance, discountThisMonth };
 }
 
-function getInheritedCredit(student, ownerId, y, m) {
+function getInheritedCredit(student, ownerId, y, m, _depth) {
   // Only the single most recent transition INTO ownerId's current run is
   // considered — enough for the realistic case of one handoff per student;
   // doesn't try to handle an owner who held the student, lost them, and
-  // later got them back.
+  // later got them back. _depth is just a safety net against unexpected
+  // cyclic/malformed history data recursing forever.
+  if ((_depth || 0) > 20) return 0;
   const hist = student.tutorHistory;
   if (!hist || !hist.length) return 0;
   const monthEnd = dateKey(y, m, getDaysInMonth(y, m));
@@ -4881,8 +4883,12 @@ function getInheritedCredit(student, ownerId, y, m) {
   const activeOwner = getTutorForDate(student, monthEnd).tutorId || null;
   if (activeOwner !== (ownerId || null)) return 0; // this month isn't ownerId's segment
   const prevOwner = entry.tutorId || null;
+  // A history entry that didn't actually change the owner (a stray/no-op
+  // record) isn't a real handoff — nothing to inherit, and recursing on it
+  // would just call right back into this same owner/month forever.
+  if (prevOwner === (ownerId || null)) return 0;
   const [by, bm1] = entry.fromDate.split('-').map(Number);
-  const prevBalance = getOwnerBalance(student.id, prevOwner, by, bm1 - 1).balance;
+  const prevBalance = getOwnerBalance(student.id, prevOwner, by, bm1 - 1, (_depth || 0) + 1).balance;
   return Math.max(0, prevBalance);
 }
 
