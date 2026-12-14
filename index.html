@@ -4997,8 +4997,9 @@ function getStudentLessonsForTutor(student, tutorId, y, m) {
     count += dur; // 2-hour extra lesson counts as 2 lessons
     charged += rate;
     let share = (dayTutorRate && dayTutorRate > 0) ? dayTutorRate : (tutor?.defaultRate || tutor?.fix || 0);
-    // Someone else substituted for THIS tutor's lesson — deduct the substitute's pay from their share.
-    if (substitution) share -= (substitution.rate || 0);
+    // Someone else substituted for THIS tutor's lesson — deduct the substitute's pay from
+    // their share, but never past 0: a tutor can't owe money for a lesson they didn't teach.
+    if (substitution) share = Math.max(0, share - (substitution.rate || 0));
     tutorShare += share;
   }
   return { count, charged, tutorShare };
@@ -5042,8 +5043,9 @@ function calcTutorOwed(tutorId, y, m) {
       const { tutorId: dayTutorId, tutorRate: dayTutorRate } = getTutorForDate(st, key);
       if (dayTutorId !== tutorId) continue;
       let rate = (dayTutorRate && dayTutorRate > 0) ? dayTutorRate : (tutor.defaultRate || tutor.fix || 0);
-      // Someone else substituted for THIS tutor's lesson — deduct that from what's owed to them.
-      if (substitution) rate -= (substitution.rate || 0);
+      // Someone else substituted for THIS tutor's lesson — deduct that from what's owed to
+      // them, but never past 0: they can't owe money for a lesson they didn't teach.
+      if (substitution) rate = Math.max(0, rate - (substitution.rate || 0));
       total += rate;
     }
   });
