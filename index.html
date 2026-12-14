@@ -2261,7 +2261,7 @@ function renderSchedule() {
           if (tId0) { rowOwnerId = tId0; tutorName = getTutorById(tId0)?.name || '?'; break; }
         }
       }
-      const { count, charged } = getStudentLessonsForTutor(st, rowOwnerId, y, m);
+      const { count, charged } = getOfficialLessons(st, rowOwnerId, y, m);
       const { balance, paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
       const paid = paidThisMonth;
       const isArchived = !!st.archivedDate;
@@ -2430,7 +2430,7 @@ function renderStudentCard(st, y, m, sectionIsMine) {
       if (tId0) { rowOwnerId = tId0; break; }
     }
   }
-  const { count, charged } = getStudentLessonsForTutor(st, rowOwnerId, y, m);
+  const { count, charged } = getOfficialLessons(st, rowOwnerId, y, m);
   const { balance, paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
   const paid = paidThisMonth;
   const endsThisMonth = sectionIsMine &&
@@ -4849,7 +4849,7 @@ function getOwnerBalance(sid, ownerId, y, m, _depth) {
   const lessonKeys = Object.keys(state.lessons[sid] || {});
   const monthKeys = [...lessonKeys.map(k => k.slice(0,7)), ...Object.keys(allPayments), ...Object.keys(allDiscounts)].filter(Boolean);
   if (!monthKeys.length) {
-    const charged = getStudentLessonsForTutor(st, ownerId, y, m).charged;
+    const charged = getOfficialLessons(st, ownerId, y, m).charged;
     return { carryIn: 0, paidThisMonth: 0, charged, balance: -charged, discountThisMonth: 0 };
   }
   monthKeys.sort();
@@ -4886,12 +4886,12 @@ function getOwnerBalance(sid, ownerId, y, m, _depth) {
   let carryIn = getInheritedCredit(st, ownerId, y, m, _depth);
   let cy = fy, cm = fm0 - 1;
   while (cy < y || (cy === y && cm < m)) {
-    const charged = getStudentLessonsForTutor(st, ownerId, cy, cm).charged;
+    const charged = getOfficialLessons(st, ownerId, cy, cm).charged;
     const { paid, discount } = ownedAmountForMonth(cy, cm);
     carryIn += paid + discount - charged;
     cm++; if (cm > 11) { cm = 0; cy++; }
   }
-  const charged = getStudentLessonsForTutor(st, ownerId, y, m).charged;
+  const charged = getOfficialLessons(st, ownerId, y, m).charged;
   const { paid: paidThisMonth, discount: discountThisMonth } = ownedAmountForMonth(y, m);
   const balance = carryIn + paidThisMonth + discountThisMonth - charged;
   return { carryIn, paidThisMonth, charged, balance, discountThisMonth };
@@ -4939,6 +4939,33 @@ function getTutorForDate(student, dateKey) {
   return { tutorId: student.tutorId || null, tutorRate: student.tutorRate || 0 };
 }
 
+
+function getOfficialLessons(student, ownerId, y, m) {
+  // Count/charged for lessons officially billed to this owner (null=me, or a
+  // tutor id) during y/m — based purely on who was assigned that day
+  // (tutorHistory), ignoring one-off substitutions entirely. Used for the
+  // schedule/students views and getOwnerBalance, where a substitute covering
+  // one lesson must NOT shift that lesson's billing to the substitute's side
+  // (that's a payroll concept — see getStudentLessonsForTutor — not a
+  // billing-ownership one).
+  const days = getDaysInMonth(y, m);
+  let count = 0, charged = 0;
+  for (let d = 1; d <= days; d++) {
+    const key = dateKey(y, m, d);
+    const status = (state.lessons[student.id] || {})[key];
+    if (status !== 'done' && status !== 'absent') continue;
+    const { tutorId: dayTutorId } = getTutorForDate(student, key);
+    if ((dayTutorId || null) !== (ownerId || null)) continue;
+    const transfer = (state.transfers[student.id] || {})[key];
+    const dur = (transfer && transfer.isExtra && transfer.duration) || 1;
+    const rate = (transfer && transfer.customRate)
+      ? transfer.customRate
+      : getRateForDate(student, key) * dur;
+    count += dur;
+    charged += rate;
+  }
+  return { count, charged };
+}
 
 function getStudentLessonsForTutor(student, tutorId, y, m) {
   // Returns count/charged/tutorShare for lessons that belonged to tutorId during y/m
