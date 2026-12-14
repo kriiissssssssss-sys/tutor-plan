@@ -2365,7 +2365,7 @@ function renderSchedule() {
 
         const substitution = (state.substitutions[st.id] || {})[key];
         if (substitution) {
-          const subTutorName = getTutorById(substitution.tutorId)?.name || '?';
+          const subTutorName = substitution.tutorId ? (getTutorById(substitution.tutorId)?.name || '?') : 'Я';
           tooltip += ` | 🔁 Заміна: ${subTutorName} (${(substitution.rate||0).toLocaleString()} ₴)${substitution.note ? ' — ' + substitution.note : ''}`;
         }
 
@@ -3136,7 +3136,8 @@ function openSubstituteFromPopup() {
 
   const existing = getSubstitution(_subSid, _subDate);
   const sel = document.getElementById('sub-tutor');
-  sel.innerHTML = '<option value="">— Оберіть репетитора —</option>' +
+  sel.innerHTML = '<option value="">— Оберіть, хто замінить —</option>' +
+    `<option value="me" ${existing && existing.tutorId === null ? 'selected' : ''}>— Я —</option>` +
     state.tutors.filter(t => !t.archivedDate).map(t =>
       `<option value="${t.id}" ${existing && existing.tutorId === t.id ? 'selected' : ''}>${escapeHtml(t.name)}</option>`
     ).join('');
@@ -3152,9 +3153,13 @@ function onSubTutorChange() {
   const tutorId = document.getElementById('sub-tutor').value;
   const rateGroup = document.getElementById('sub-rate-group');
   rateGroup.style.display = tutorId ? 'block' : 'none';
-  if (tutorId) {
+  if (tutorId && tutorId !== 'me') {
     const tutor = getTutorById(tutorId);
     document.getElementById('sub-rate').value = (tutor && (tutor.defaultRate || tutor.fix)) || '';
+  } else if (tutorId === 'me') {
+    // No payroll rate to prefill for myself — leave blank unless she wants
+    // to track something specific for this lesson.
+    document.getElementById('sub-rate').value = '';
   }
 }
 
@@ -3170,8 +3175,9 @@ function clearSubstitute() {
 
 function saveSubstitute() {
   if (!_subSid || !_subDate) return;
-  const tutorId = document.getElementById('sub-tutor').value;
-  if (!tutorId) { alert('Оберіть репетитора, який замінить'); return; }
+  const selected = document.getElementById('sub-tutor').value;
+  if (!selected) { alert('Оберіть, хто замінить'); return; }
+  const tutorId = selected === 'me' ? null : selected; // null = я сама
   const rate = parseFloat(document.getElementById('sub-rate').value) || 0;
   const note = document.getElementById('sub-note').value.trim();
   const sid = _subSid, date = _subDate;
