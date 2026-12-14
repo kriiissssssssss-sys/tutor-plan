@@ -4474,8 +4474,9 @@ function renderStudentPayHistory(sid) {
   const log = state.paymentLog[sid] || [];
   const mn = ['Січ','Лют','Бер','Кві','Тра','Чер','Лип','Сер','Вер','Жов','Лис','Гру'];
 
-  // Build from log (has exact dates)
-  let rows = [...log].reverse().map(entry => {
+  // Build from log (has exact dates) — keep each entry's real index in the
+  // array (before reversing for display) so the delete button can find it.
+  let rows = log.map((entry, idx) => ({ entry, idx })).reverse().map(({ entry, idx }) => {
     const [ey, em, ed] = entry.date.split('-').map(Number);
     const isDiscount = entry.type === 'discount';
     const color = isDiscount ? 'var(--accent2)' : (entry.amount >= 0 ? 'var(--green)' : 'var(--red)');
@@ -4485,7 +4486,10 @@ function renderStudentPayHistory(sid) {
         <span style="font-size:11px;color:var(--text)">${ed}.${em < 10 ? '0'+em : em}.${ey}</span>
         ${entry.note ? `<span style="font-size:10px;color:var(--text2);margin-left:6px">${escapeHtml(entry.note)}</span>` : ''}
       </div>
-      <span style="font-size:12px;font-weight:600;color:${color}">${sign}${entry.amount.toLocaleString()} ₴</span>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span style="font-size:12px;font-weight:600;color:${color}">${sign}${entry.amount.toLocaleString()} ₴</span>
+        <button onclick="deletePaymentLogEntry('${sid}', ${idx})" title="Видалити цей запис" style="background:none;border:none;cursor:pointer;color:var(--text2);font-size:12px;padding:0 2px">🗑</button>
+      </div>
     </div>`;
   });
 
@@ -4508,6 +4512,28 @@ function renderStudentPayHistory(sid) {
 
   if (!rows.length) return '<div style="font-size:11px;color:var(--text2);padding:4px 0">Платежів ще немає</div>';
   return `<div style="max-height:200px;overflow-y:auto">${rows.join('')}</div>`;
+}
+
+function deletePaymentLogEntry(sid, idx) {
+  const log = state.paymentLog[sid];
+  const entry = log && log[idx];
+  if (!entry) return;
+  const kind = entry.type === 'discount' ? 'знижку' : 'оплату';
+  const when = entry.date.split('-').reverse().join('.');
+  if (!confirm(`Видалити ${kind} ${entry.amount.toLocaleString()} ₴ від ${when}${entry.note ? ' ("' + entry.note + '")' : ''}?`)) return;
+
+  // Undo this entry's effect on the monthly aggregate it was filed under —
+  // the aggregate is what balance math actually reads.
+  if (entry.type === 'discount') {
+    if (state.discounts[sid]) state.discounts[sid][entry.month] = (state.discounts[sid][entry.month] || 0) - entry.amount;
+  } else {
+    if (state.payments[sid]) state.payments[sid][entry.month] = (state.payments[sid][entry.month] || 0) - entry.amount;
+  }
+  log.splice(idx, 1);
+
+  saveState(); renderAll();
+  const histEl = document.getElementById('stPayHist-' + sid);
+  if (histEl && histEl.style.display !== 'none') histEl.innerHTML = renderStudentPayHistory(sid);
 }
 
 function toggleStudentPayHistory(sid) {
