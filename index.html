@@ -2131,15 +2131,30 @@ function _computeStudentBalance(sid, y, m) {
   return { carryIn, paidThisMonth, charged, balance, discountThisMonth };
 }
 
+// The displayed debt/overpayment is always "as of today" — otherwise
+// browsing to an old month shows a stale balance that a later payment
+// already settled (or vice versa), which reads as the numbers being wrong.
+// Занять/Нарах./Оплата stay scoped to the month you're looking at; only the
+// Борг/Переплата figure is pinned to the current running total everywhere.
+function getCurrentStudentBalance(sid) {
+  const t = new Date();
+  return getStudentBalance(sid, t.getFullYear(), t.getMonth());
+}
+function getCurrentOwnerBalance(sid, ownerId) {
+  const t = new Date();
+  return getOwnerBalance(sid, ownerId, t.getFullYear(), t.getMonth());
+}
+
 // =================== STATS ===================
 function renderStats() {
   const { year: y, month: m } = state;
   let totalCharged = 0, totalReceived = 0, totalDebt = 0, totalOverpaid = 0, totalBalance = 0, debtors = 0;
   state.students.forEach(st => {
-    const { charged, balance, paidThisMonth, carryIn } = getStudentBalance(st.id, y, m);
-    totalCharged += charged;           // зароблено (проведені уроки)
+    const { charged, paidThisMonth } = getStudentBalance(st.id, y, m);
+    const { balance } = getCurrentStudentBalance(st.id);
+    totalCharged += charged;           // зароблено (проведені уроки, цього місяця)
     totalReceived += paidThisMonth;    // отримано коштів цього місяця
-    totalBalance += balance;           // загальний баланс (з переносом)
+    totalBalance += balance;           // загальний баланс станом на сьогодні
     if (balance < 0) { totalDebt += Math.abs(balance); debtors++; }
     else if (balance > 0) totalOverpaid += balance;
   });
@@ -2262,7 +2277,8 @@ function renderSchedule() {
         }
       }
       const { count, charged } = getOfficialLessons(st, rowOwnerId, y, m);
-      const { balance, paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
+      const { paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
+      const { balance } = getCurrentOwnerBalance(st.id, rowOwnerId);
       const paid = paidThisMonth;
       const isArchived = !!st.archivedDate;
       // Mine on some day this month, but someone else's by month's end —
@@ -2431,7 +2447,8 @@ function renderStudentCard(st, y, m, sectionIsMine) {
     }
   }
   const { count, charged } = getOfficialLessons(st, rowOwnerId, y, m);
-  const { balance, paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
+  const { paidThisMonth } = getOwnerBalance(st.id, rowOwnerId, y, m);
+  const { balance } = getCurrentOwnerBalance(st.id, rowOwnerId);
   const paid = paidThisMonth;
   const endsThisMonth = sectionIsMine &&
     !!getTutorForDate(st, dateKey(y, m, getDaysInMonth(y, m))).tutorId;
@@ -2744,7 +2761,8 @@ function renderFinance() {
       .filter(s => s.group === group && (!searchQuery || s.name.toLowerCase().includes(searchQuery)))
       .forEach(st => {
         const { count } = getStudentLessons(st, y, m);
-        const { charged, balance, paidThisMonth } = getStudentBalance(st.id, y, m);
+        const { charged, paidThisMonth } = getStudentBalance(st.id, y, m);
+        const { balance } = getCurrentStudentBalance(st.id);
         const paid = paidThisMonth;
         const debt = -balance;
         const isArchived = !!st.archivedDate;
@@ -3923,9 +3941,14 @@ function openPayModal(id, ownerId) {
   state.payingOwnerId = arguments.length >= 2 ? ownerId : undefined;
   currentPayType = 'add';
   setPayType('add');
-  const { charged, balance, paidThisMonth, carryIn, discountThisMonth } = state.payingOwnerId !== undefined
+  const { charged, paidThisMonth, carryIn, discountThisMonth } = state.payingOwnerId !== undefined
     ? getOwnerBalance(id, state.payingOwnerId, state.year, state.month)
     : getStudentBalance(id, state.year, state.month);
+  // The amount owed is always "as of today", not frozen to whichever month
+  // happens to be on screen — see getCurrentStudentBalance/getCurrentOwnerBalance.
+  const { balance } = state.payingOwnerId !== undefined
+    ? getCurrentOwnerBalance(id, state.payingOwnerId)
+    : getCurrentStudentBalance(id);
   const debt = -balance;
   const carryNote = carryIn !== 0 ? `<br><span style="font-size:11px;color:${carryIn>0?'var(--blue)':'var(--orange)'}">Перенос з попер. місяців: <b>${carryIn>0?'+':''}${carryIn.toLocaleString()} ₴</b></span>` : '';
   const discountNote = discountThisMonth ? `<br><span style="font-size:11px;color:var(--accent2)">Знижка цього місяця: <b>${discountThisMonth.toLocaleString()} ₴</b></span>` : '';
