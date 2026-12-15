@@ -2206,6 +2206,18 @@ function renderStats() {
     <div class="stat-card" style="border-color:var(--accent2);background:rgba(139,94,60,.08)"><div class="stat-label" style="color:var(--accent2)">💎 Дохід</div><div class="stat-value" style="color:var(--accent2);font-size:22px">${myIncome.toLocaleString()} ₴</div></div>`;
 }
 
+// =================== COLLAPSIBLE SECTIONS ===================
+// Which group/pair/individual sections are folded shut — a UI-only
+// preference (not synced data), remembered per-browser via localStorage so
+// it survives a reload.
+let collapsedGroups = new Set();
+try { collapsedGroups = new Set(JSON.parse(localStorage.getItem('tutorplan_collapsedGroups') || '[]')); } catch (e) {}
+function toggleGroupCollapse(key) {
+  if (collapsedGroups.has(key)) collapsedGroups.delete(key); else collapsedGroups.add(key);
+  try { localStorage.setItem('tutorplan_collapsedGroups', JSON.stringify([...collapsedGroups])); } catch (e) {}
+  renderAll();
+}
+
 // =================== SCHEDULE TABLE ===================
 function renderSchedule() {
   const { year: y, month: m } = state;
@@ -2275,12 +2287,17 @@ function renderSchedule() {
     else gType = students[0]?.groupType || 'indiv';
     const badge = gType === 'pair' ? '👥 Пара' : gType === 'group' ? '👨‍👩‍👧 Група' : '👤';
     const badgeColor = gType === 'pair' ? 'var(--blue)' : gType === 'group' ? 'var(--green)' : 'var(--text2)';
+    const groupKey = encodeURIComponent((sectionIsMine ? 'mine' : 'tutor') + '|' + group);
+    const isCollapsed = collapsedGroups.has(groupKey);
+    const arrow = isCollapsed ? '▸' : '▾';
+    const countNote = isCollapsed ? ` <span style="font-weight:400;opacity:.6">(${visibleStudents.length})</span>` : '';
     if (gType === 'indiv') {
-      html += `<tr class="group-header"><td class="name-frozen" style="font-family:'Unbounded',sans-serif;font-size:10px;font-weight:700;color:var(--text2);padding:6px 12px"><span style="color:${badgeColor};margin-right:6px">${badge}</span>${escapeHtml(group)}</td><td colspan="${days+7}"></td></tr>`;
+      html += `<tr class="group-header" style="cursor:pointer" onclick="toggleGroupCollapse('${groupKey}')"><td class="name-frozen" style="font-family:'Unbounded',sans-serif;font-size:10px;font-weight:700;color:var(--text2);padding:6px 12px"><span style="color:${badgeColor};margin-right:6px">${arrow} ${badge}</span>${escapeHtml(group)}${countNote}</td><td colspan="${days+7}"></td></tr>`;
     } else {
       // Badge word (ПАРА/ГРУПА) frozen, group name stays in normal flow
-      html += `<tr class="group-header"><td class="name-frozen" style="font-family:'Unbounded',sans-serif;font-size:10px;font-weight:700;color:var(--accent);padding:6px 12px"><span style="color:${badgeColor};margin-right:6px">${badge}</span>${escapeHtml(group)}</td><td colspan="${days+7}"></td></tr>`;
+      html += `<tr class="group-header" style="cursor:pointer" onclick="toggleGroupCollapse('${groupKey}')"><td class="name-frozen" style="font-family:'Unbounded',sans-serif;font-size:10px;font-weight:700;color:var(--accent);padding:6px 12px"><span style="color:${badgeColor};margin-right:6px">${arrow} ${badge}</span>${escapeHtml(group)}${countNote}</td><td colspan="${days+7}"></td></tr>`;
     }
+    if (isCollapsed) return html;
     visibleStudents.forEach(st => {
       // Which owner this row speaks for — null (me) or a specific tutor id.
       // Lessons, charges AND the paid/debt balance are all scoped to this
@@ -2535,28 +2552,31 @@ function renderStudents() {
     const members = activeStudents.filter(s => s.group === groupName && ownerFilter(s));
     if (!members.length) return '';
     let html = '';
+    const groupKey = encodeURIComponent((sectionIsMine ? 'mine' : 'tutor') + '|' + groupName);
+    const isCollapsed = collapsedGroups.has(groupKey);
+    const arrow = isCollapsed ? '▸' : '▾';
     if (groupName !== 'Індивідуально') {
       const gType = members.length >= 3 ? 'group' : (members[0].groupType === 'group' ? 'group' : 'pair');
       const badge = gType === 'group' ? '👨‍👩‍👧 Група' : '👥 Пара';
       const badgeColor = gType === 'group' ? 'var(--green)' : 'var(--blue)';
-      html += `<div class="group-section-header">
+      html += `<div class="group-section-header" style="cursor:pointer" onclick="toggleGroupCollapse('${groupKey}')">
         <div>
-          <span style="color:${badgeColor}">${badge}</span>
+          <span style="color:${badgeColor}">${arrow} ${badge}</span>
           <span class="group-section-name">${escapeHtml(groupName)}</span>
           <span class="group-section-count">${members.length} уч.</span>
         </div>
-        <button class="btn btn-sm btn-outline" onclick="openGroupManageModal('${encodeURIComponent(groupName)}')">⚙️ Налаштувати</button>
+        <button class="btn btn-sm btn-outline" onclick="event.stopPropagation(); openGroupManageModal('${encodeURIComponent(groupName)}')">⚙️ Налаштувати</button>
       </div>`;
     } else {
-      html += `<div class="group-section-header indiv">
+      html += `<div class="group-section-header indiv" style="cursor:pointer" onclick="toggleGroupCollapse('${groupKey}')">
         <div>
-          <span style="color:var(--text2)">👤 Індивідуально</span>
+          <span style="color:var(--text2)">${arrow} 👤 Індивідуально</span>
           <span class="group-section-name">Індивідуальні учні</span>
           <span class="group-section-count">${members.length} уч.</span>
         </div>
       </div>`;
     }
-    members.forEach(st => { html += renderStudentCard(st, y, m, sectionIsMine); });
+    if (!isCollapsed) members.forEach(st => { html += renderStudentCard(st, y, m, sectionIsMine); });
     return html;
   }
 
