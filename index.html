@@ -2136,13 +2136,36 @@ function _computeStudentBalance(sid, y, m) {
 // already settled (or vice versa), which reads as the numbers being wrong.
 // Занять/Нарах./Оплата stay scoped to the month you're looking at; only the
 // Борг/Переплата figure is pinned to the current running total everywhere.
-function getCurrentStudentBalance(sid) {
+//
+// "Today" isn't always late enough, though — a student can be set up with a
+// future start date and an advance/booking payment already recorded against
+// that future month (e.g. a January group booked in December). Anchoring
+// strictly to today would walk the balance only through December and never
+// reach that January payment at all, showing 0 instead of the prepayment.
+// So the anchor is today, OR the student's own latest recorded month,
+// whichever is later.
+function getLatestDataYM(sid) {
   const t = new Date();
-  return getStudentBalance(sid, t.getFullYear(), t.getMonth());
+  let y = t.getFullYear(), m = t.getMonth();
+  const keys = [
+    ...Object.keys(state.lessons[sid] || {}).map(k => k.slice(0, 7)),
+    ...Object.keys(state.payments[sid] || {}),
+    ...Object.keys(state.discounts[sid] || {})
+  ];
+  keys.forEach(mk => {
+    const [ky, km1] = mk.split('-').map(Number);
+    const km = km1 - 1;
+    if (ky > y || (ky === y && km > m)) { y = ky; m = km; }
+  });
+  return { y, m };
+}
+function getCurrentStudentBalance(sid) {
+  const { y, m } = getLatestDataYM(sid);
+  return getStudentBalance(sid, y, m);
 }
 function getCurrentOwnerBalance(sid, ownerId) {
-  const t = new Date();
-  return getOwnerBalance(sid, ownerId, t.getFullYear(), t.getMonth());
+  const { y, m } = getLatestDataYM(sid);
+  return getOwnerBalance(sid, ownerId, y, m);
 }
 
 // =================== STATS ===================
