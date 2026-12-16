@@ -2442,7 +2442,7 @@ function renderSchedule() {
       html += `<td style="text-align:center;font-weight:600;color:var(--text2)">${count}</td>
         <td class="charged-cell">${charged.toLocaleString()} ₴</td>
         <td><div class="payment-row"><span style="font-size:12px;color:var(--green)">${paid.toLocaleString()} ₴</span>
-          <button class="pay-btn" onclick="openPayModal('${st.id}', ${JSON.stringify(rowOwnerId)})">+</button></div></td>
+          <button class="pay-btn" onclick="openPayModal('${st.id}', ${rowOwnerId === null ? 'null' : `'${rowOwnerId}'`})">+</button></div></td>
         <td class="debt-cell ${debt>0?'negative':debt<0?'positive':'zero'}">${
           debt>0?'-'+debt.toLocaleString()+' ₴':debt<0?'+'+Math.abs(debt).toLocaleString()+' ₴':'✓'
         }</td></tr>`;
@@ -2521,7 +2521,7 @@ function renderStudentCard(st, y, m, sectionIsMine) {
           <div style="font-size:14px;font-weight:700;color:${debt>0?'var(--red)':debt<0?'var(--green)':'var(--text2)'}">${
             debt>0?'Борг: '+debt.toLocaleString()+' ₴':debt<0?'Переплата: '+Math.abs(debt).toLocaleString()+' ₴':'✓ Сплачено'
           }</div>
-          <button class="pay-btn" style="margin-top:4px;width:100%;text-align:center" onclick="openPayModal('${st.id}', ${JSON.stringify(rowOwnerId)})">+ Внести оплату</button>
+          <button class="pay-btn" style="margin-top:4px;width:100%;text-align:center" onclick="openPayModal('${st.id}', ${rowOwnerId === null ? 'null' : `'${rowOwnerId}'`})">+ Внести оплату</button>
         </div>
       </div>
       <button onclick="toggleStudentPayHistory('${st.id}')" style="background:none;border:none;cursor:pointer;color:var(--text2);font-size:11px;padding:4px 0 0;width:100%;text-align:left;margin-top:8px">
