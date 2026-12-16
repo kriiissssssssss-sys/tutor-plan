@@ -5313,19 +5313,14 @@ function renderTutors() {
       ? `Базова ставка: ${(t.defaultRate || t.fix || 0).toLocaleString()} ₴/урок`
       : 'Ставка вказана для кожного учня';
 
-    // Students table rows: archived in prev months → hide if no lessons this month
-    // Show only if: not archived, OR archived this month, OR has lessons/unpaid this month
+    // Students table rows: an archived student only shows up here if they
+    // actually had a lesson this month (even one archived the same month
+    // can have zero this month's activity — no reason to keep them listed).
     let stuRows = '';
     myStudents.forEach(st => {
       if (st.archivedDate) {
-        const archivedMk = st.archivedDate.slice(0, 7);
-        const currentMk = monthKey(y, m);
-        if (archivedMk < currentMk) {
-          // Archived in a previous month
-          // Show ONLY if has lessons this month (rare edge case)
-          const { count } = getStudentLessons(st, y, m);
-          if (count === 0) return; // hide completely
-        }
+        const { count } = getStudentLessons(st, y, m);
+        if (count === 0) return; // hide completely
       }
       const { count, charged, tutorShare } = getStudentLessonsForTutor(st, t.id, y, m);
       const paid = getPaid(st.id, y, m);
